@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>WhatsApp Clone Test</title>
+        <style>
+            body { font-family: Arial, sans-serif; padding: 20px; max-width: 600px; margin: 0 auto;}
+            #messages { list-style-type: none; margin: 0; padding: 0; margin-bottom: 5px; height: 300px; overflow-y: auto; border: 1px solid #ccc; background: #f9f9f9; }
+            #messages li { padding: 10px; border-bottom: 1px solid #eee; position: relative;}
+            .controls { margin-bottom: 10px; padding: 10px; border: 1px solid #ddd; background: #fafafa;}
+            input, button { padding: 8px; margin: 4px; }
+            input { width: 60%; }
+            .status { font-size: 0.8em; color: gray; float: right; cursor: pointer; }
+            .typing-indicator { font-style: italic; color: gray; min-height: 20px; margin-bottom: 10px;}
+            .online-status { font-weight: bold; color: green; }
+        </style>
+    </head>
+    <body>
+        <h1>WhatsApp Clone - Socket Test</h1>
+        
+        <div class="controls">
+            <h3>1. Setup</h3>
+            <input id="userId" type="text" placeholder="Enter your User ID">
+            <button id="connectBtn">Connect (Go Online)</button>
+            <br><br>
+            <input id="roomId" type="text" placeholder="Enter Room ID">
+            <button id="joinBtn">Join Room</button>
+        </div>
+
+        <ul id="messages"></ul>
+        <div id="typingIndicator" class="typing-indicator"></div>
+
+        <div class="controls">
+            <h3>2. Chat</h3>
+            <input id="msgInput" type="text" placeholder="Type a message...">
+            <button id="sendBtn">Send Message</button>
+        </div>
+
+        <script src="/socket.io/socket.io.js"></script>
+        <script>
+            // DO NOT auto-connect. Connect manually to set User ID first.
+            const socket = io({ autoConnect: false });
+            const messagesList = document.getElementById("messages");
+            const typingIndicator = document.getElementById("typingIndicator");
+
+            let typingTimeout;
+
+            function addMessageToUI(msg) {
+                const li = document.createElement("li");
+                li.id = "msg_" + msg._id;
+                
+                // Allow clicking the status to simulate "Seen"
+                li.innerHTML = `
+                    <strong>User ${msg.sender}:</strong> ${msg.message}
+                    <span class="status" id="status_${msg._id}" onclick="markSeen('${msg._id}')">✓ Sent (Click to simulate Seen)</span>
+                `;
+                messagesList.appendChild(li);
+                messagesList.scrollTop = messagesList.scrollHeight; // Auto-scroll
+            }
+
+            // Simulate someone seeing a message
+            function markSeen(messageId) {
+                const userId = document.getElementById("userId").value;
+                socket.emit("message_seen", { messageId, userId });
+            }
+
+            socket.on("connect", () => {
+                const userId = document.getElementById("userId").value;
+                // Emit our online status
+                socket.emit("user_connected", userId);
+
+                const li = document.createElement("li");
+                li.innerHTML = "<em>✅ Socket Connected! You are online.</em>";
+                messagesList.appendChild(li);
+            });
+
+            // 1. Connect Button
+            document.getElementById("connectBtn").addEventListener("click", () => {
+                if(document.getElementById("userId").value) {
+                    socket.connect();
+                } else {
+                    alert("Please enter User ID to go online.");
+                }
+            });
+
+            // 2. Join Room
+            document.getElementById("joinBtn").addEventListener("click", () => {
+                const roomId = document.getElementById("roomId").value;
+                if(roomId) {
+                    socket.emit("join_room", roomId);
+                    const li = document.createElement("li");
+                    li.innerHTML = `<em>✅ Joined room ${roomId}!</em>`;
+                    messagesList.appendChild(li);
+                }
+            });
+
+            // 3. Send Message
+            document.getElementById("sendBtn").addEventListener("click", () => {
+                const senderId = document.getElementById("userId").value;
+                const roomId = document.getElementById("roomId").value;
+                const messageContent = document.getElementById("msgInput").value;
+
+                if(!senderId || !roomId || !messageContent) return;
+
+                socket.emit("send_message", { senderId, roomId, messageContent });
+                document.getElementById("msgInput").value = ""; 
+                socket.emit("stop_typing", { roomId, senderId });
+            });
+
+            // 4. Typing Indicator Logic
+            document.getElementById("msgInput").addEventListener("input", () => {
+                const senderId = document.getElementById("userId").value;
+                const roomId = document.getElementById("roomId").value;
+                if(!senderId || !roomId) return;
+
+                socket.emit("typing", { roomId, senderId });
+                
+                clearTimeout(typingTimeout);
+                typingTimeout = setTimeout(() => {
+                    socket.emit("stop_typing", { roomId, senderId });
+                }, 2000); // Stop typing after 2 seconds of inactivity
+            });
+
+            // --- SOCKET LISTENERS ---
+
+            socket.on("receive_message", (data) => {
+                addMessageToUI(data);
+                
+                // If we receive a message that isn't ours, we can emit "delivered" automatically
+                const myUserId = document.getElementById("userId").value;
+                if(data.sender !== myUserId) {
+                    socket.emit("message_delivered", { messageId: data._id, userId: myUserId });
+                }
+            });
+
+            socket.on("display_typing", ({ senderId, isTyping }) => {
+                if (isTyping) {
+                    typingIndicator.innerText = `User ${senderId} is typing...`;
+                } else {
+                    typingIndicator.innerText = "";
+                }
+            });
+
+            socket.on("user_status_change", ({ userId, isOnline }) => {
+                const li = document.createElement("li");
+                li.innerHTML = `<em>🌐 User ${userId} went ${isOnline ? '<span class="online-status">Online</span>' : 'Offline'}</em>`;
+                messagesList.appendChild(li);
+            });
+
+            socket.on("message_status_update", ({ messageId, status, userId }) => {
+                const statusSpan = document.getElementById(`status_${messageId}`);
+                if(statusSpan) {
+                    if(status === "delivered") statusSpan.innerText = "✓✓ Delivered";
+                    if(status === "seen") {
+                        statusSpan.innerText = "✓✓ Seen (Blue Ticks)";
+                        statusSpan.style.color = "blue";
+                    }
+                }
+            });
+
+        </script>
+    </body>
+</html>
